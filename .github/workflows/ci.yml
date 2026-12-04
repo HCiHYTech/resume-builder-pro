@@ -1,0 +1,55 @@
+name: Quality gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit, route, and component tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+        env:
+          # prisma generate does not connect; a placeholder satisfies env("DATABASE_URL").
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+
+  audit:
+    name: Dependency audit (production deps)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Known open risk: the remaining advisories (incl. 1 critical in next@14)
+    # only clear with the Next 16 major upgrade, a separate Sprint Pack.
+    # This job reports on every PR but does not block it until that lands.
+    # Remove continue-on-error when it does.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high

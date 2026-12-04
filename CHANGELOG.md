@@ -1,5 +1,79 @@
 # Changelog
 
+## [v1.2.0] — 2026-12-04
+
+**Task:** SP-RB-02 — full review, test, lint, optimize, and verify pass, plus Solo Engineering Standard Stage 5 baseline (`SPRINT_PACK_SP-RB-02_SOLO_STANDARD.md`).
+**Branch:** `sp-rb-02-solo-standard`
+**Status:** Implemented and verified locally. Not merged; merge is the gate. Human-only follow-ups are in `WORKLOAD_SOLO_STANDARD_FINDINGS_2026-12-04.md`.
+
+**What changed:**
+- **Quality gates (new):**
+  - ESLint `next/core-web-vitals`; `npm run lint` allows zero warnings.
+  - `npm run typecheck`.
+  - Vitest suite: 61 tests across `lib/` logic, every API route (Claude and Prisma mocked), and the real `ResumeBuilder` rendered in jsdom.
+  - `npm run ci` runs the full gate.
+  - `.github/workflows/ci.yml` runs on every PR and every push to main. The audit job reports but doesn't block until the Next 16 upgrade.
+- **Bugs fixed:**
+  - Every editor action mutated React state in place: it spread the top level only, then ran `push`/`splice`/assign on nested arrays. Replaced with a deep-clone `commit()` helper.
+  - Résumé import parsed education but threw it away. It's applied now.
+  - Re-enabling auto-save didn't save edits made while it was off.
+  - AI Tailor de-dupes skills case-insensitively (`react` no longer duplicates `React`).
+  - dnd-kit hydration id mismatch, open since v1.1.0. Fixed with a stable `DndContext id`.
+  - Loading the `/resume-builder` wizard's partial data, or corrupt data, can no longer crash the editor (`hydrateResume`).
+- **Dead or broken code removed:**
+  - `app/api/page.jsx` + `layout.jsx`: a page at `/api` that sent the wrong field names to `/api/tailor`, so every request returned 400.
+  - `/api/ats`: an unused stub that returned a hard-coded 70.
+  - Unused `Script` import.
+- **API security baseline:**
+  - Shared `lib/api.ts`. Malformed JSON → 400 (was 500). Type and length checks on every field (oversize → 413). Missing `ANTHROPIC_API_KEY` → 503 on all four AI routes (previously only tailor checked).
+  - `/api/tailor` no longer logs the full model output (which contains résumé content) or returns raw `error.message`.
+  - `/api/save` validates its input and caps payload size.
+- **Optimizations:**
+  - Preview templates are rendered as function calls, not inner `<Components/>`, so the whole preview no longer remounts on every keystroke.
+  - PDF export no longer injects a duplicate print stylesheet.
+  - Word export revokes its blob URL and sanitizes the filename.
+  - Pure logic moved to `lib/resume-model.ts`.
+- **Dependencies:**
+  - `next` 14.2.33 → 14.2.35 and Prisma 6.19.3 (non-breaking).
+  - `@types/node` 20 → 22, to match the Node 22 runtime pinned via `engines`.
+  - Audit: 12 → 10 findings. The remainder all need semver-major upgrades.
+- **Privacy:** `Resume Builder.BAD/` (101 personal documents: résumés, cover letters, letters) is untracked and gitignored. The files stay on disk. **The repo is public and they remain in git history.** See the findings workload, item 1.
+- **Docs:**
+  - `OPERATIONS.md`: release, rollback, observability, recovery, security baseline, with gaps marked.
+  - README rewritten.
+  - `.env.example` now documents the real vars (`DATABASE_URL`, not `DATABASE_URI`; Payload CMS leftovers removed).
+
+**Files touched:** `components/ResumeBuilder.tsx`, `lib/resume-model.ts` (new), `lib/api.ts` (new), `app/api/{enhance,import,tailor,cover-letter,save}/route.ts`, `app/api/{page,layout}.jsx` + `app/api/ats/route.js` (deleted), `app/layout.jsx`, `tests/*` (new), `vitest.config.mts` (new), `.eslintrc.json` (new), `.github/workflows/ci.yml` (new), `package.json`, `package-lock.json`, `.gitignore`, `.env.example`, `README.md`, `OPERATIONS.md` (new), `SPRINT_PACK_SP-RB-02_SOLO_STANDARD.md` (new), `WORKLOAD_SOLO_STANDARD_FINDINGS_2026-12-04.md` (new), `Resume Builder.BAD/**` (untracked).
+
+**Commands run (bash, repo root `C:\Users\danimal\Documents\project_workspace\resume-builder-pro`, portable Node v22.23.5 because Node is not installed on this machine):**
+```
+npm ci
+npm install next@14.2.35 && npm install @prisma/client@6
+npm install -D eslint@8 eslint-config-next@14.2.35 vitest@5 @types/node@22 prisma@6 jsdom @testing-library/react@16 @testing-library/dom
+npm audit fix
+npm run ci        # lint ✔ 0 warnings · typecheck ✔ · 61/61 tests ✔ · build ✔ (/ First Load JS 117 kB, unchanged)
+npx next start -p 3412   # live probe: / /resume /resume-builder = 200; /api, /api/ats = 404; bad JSON/missing/oversize = 400/400/413
+```
+Mutation check: reintroducing the import-education and auto-save bugs made 3 tests fail. Restored, back to 61/61.
+
+**Decisions made:**
+- Took Dan's in-session instruction ("review, test, lint, optimize, verify all functions" + "implement the Solo Standard") as approval of this pack's scope. Anything beyond it is parked in the findings workload.
+- Long job descriptions are still accepted and truncated to 20k chars (existing behavior). A 100k hard cap rejects only abusive payloads.
+- The audit CI job is non-blocking for now. Blocking it would leave CI permanently red until the Next 16 major upgrade.
+- No live Claude calls were made (cost). Routes were tested with mocks.
+
+**Follow-ups:** `WORKLOAD_SOLO_STANDARD_FINDINGS_2026-12-04.md`:
+- Public repo / history purge.
+- Personal data in the default résumé.
+- Branch protection.
+- Brand drift.
+- Rate limiting (SP-RB-03).
+- Next 16 upgrade (SP-RB-04).
+- Sentry and uptime monitoring.
+- AI Tailor score honesty.
+
+Linear ticket pending: connector unavailable. See `AArtifacts/LINEAR_FALLBACK_SP-RB-02_2026-12-04.md`.
+
 ## [v1.1.1] — 2026-07-21
 
 **Task:** SP-RB-01 verification pass — confirm the 2026-07-10 implementation (v1.1.0) actually works, not just that it was committed. No code changes; QA only.

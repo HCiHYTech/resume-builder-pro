@@ -1,22 +1,27 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { prisma } from "../../../lib/prisma";
+import { readJsonObject, stringField, errorResponse, HttpError } from "../../../lib/api";
 
-export async function POST(req: NextRequest) {
+const MAX_CONTENT_BYTES = 200_000;
+
+export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const { title, content } = body;
-
-    if (!title || !content) {
-      return NextResponse.json({ error: "title and content are required" }, { status: 400 });
+    const body = await readJsonObject(req);
+    const title = stringField(body, "title", { required: true, max: 200 });
+    const content = body.content;
+    if (!content || typeof content !== "object" || Array.isArray(content)) {
+      throw new HttpError(400, "content is required.");
+    }
+    if (JSON.stringify(content).length > MAX_CONTENT_BYTES) {
+      throw new HttpError(413, "content is too large.");
     }
 
     const resume = await prisma.resume.create({
-      data: { title, content },
+      data: { title, content: content as object },
     });
 
     return NextResponse.json({ id: resume.id });
   } catch (err) {
-    console.error("Save error:", err);
-    return NextResponse.json({ error: "Failed to save to database" }, { status: 500 });
+    return errorResponse("save", err, "Failed to save to database");
   }
 }

@@ -1,0 +1,5 @@
+{
+  "root": true,
+  "extends": "next/core-web-vitals",
+  "ignorePatterns": ["Resume Builder.BAD/**", "examples/**", "python/**", "javascript/**", "react/**", "notes/**", "test_anthropic.mjs"]
+}

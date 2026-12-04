@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { anthropic, HAIKU_MODEL, firstText } from '../../../lib/anthropic';
+import { readJsonObject, stringField, requireAiConfigured, errorResponse, HttpError } from '../../../lib/api';
 
 const TAILOR_SCHEMA = {
   type: 'object',
@@ -52,22 +53,17 @@ const TAILOR_SCHEMA = {
 
 export async function POST(req: Request) {
   try {
-    if (!process.env.ANTHROPIC_API_KEY) {
-      console.error('ANTHROPIC_API_KEY is missing');
-      return NextResponse.json({ error: 'Server configuration error: API Key missing' }, { status: 500 });
+    const body = await readJsonObject(req);
+    // Long JDs are accepted and truncated below (existing UX); the hard cap
+    // only stops abusive payloads.
+    const jobDescription = stringField(body, 'jobDescription', { required: true, max: 100_000 });
+    const resume = body.resume;
+    if (!resume || typeof resume !== 'object' || Array.isArray(resume)) {
+      throw new HttpError(400, 'resume is required.');
     }
-
-    const body = await req.json();
-    const { jobDescription, resume } = body;
-
-    console.log("Tailor Request Received (Claude)");
-    console.log("JD Length:", jobDescription?.length);
     const resumeString = JSON.stringify(resume, null, 2);
-    console.log("Resume Length:", resumeString.length);
-
-    if (!jobDescription || !resume) {
-      return NextResponse.json({ error: 'Both jobDescription and resume are required.' }, { status: 400 });
-    }
+    if (resumeString.length > 100_000) throw new HttpError(413, 'resume is too large.');
+    requireAiConfigured();
 
     const TRUNCATE_LIMIT = 20000;
 
@@ -106,22 +102,11 @@ export async function POST(req: Request) {
       output_config: { format: { type: 'json_schema', schema: TAILOR_SCHEMA } },
     });
 
-    const content = firstText(message.content);
-    console.log("Claude Raw Response:", content);
-
-    let parsedData;
-    try {
-      parsedData = JSON.parse(content);
-    } catch (parseError) {
-      console.error('JSON parse error:', parseError, 'Content:', content);
-      return NextResponse.json({ error: 'Failed to parse AI response' }, { status: 500 });
-    }
+    // Model output contains résumé content: parse it, never log it.
+    const parsedData = JSON.parse(firstText(message.content));
 
     return NextResponse.json(parsedData);
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  } catch (error: any) {
-    console.error('Tailor error:', error);
-    return NextResponse.json({ error: 'Failed to tailor resume: ' + (error.message || 'Unknown error') }, { status: 500 });
+  } catch (error) {
+    return errorResponse('tailor', error, 'Failed to tailor resume. Please try again.');
   }
 }

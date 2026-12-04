@@ -1,4 +1,3 @@
-import Script from "next/script";
 import "../styles/globals.css";
 
 export const metadata = {

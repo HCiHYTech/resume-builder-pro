@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { anthropic, HAIKU_MODEL, firstText } from '../../../lib/anthropic';
+import { readJsonObject, stringField, requireAiConfigured, errorResponse } from '../../../lib/api';
 
 const IMPORT_SCHEMA = {
   type: 'object',
@@ -41,20 +42,17 @@ const IMPORT_SCHEMA = {
   additionalProperties: false,
 };
 
-export async function POST(req) {
+export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const { text } = body;
-
-    if (!text) {
-      return NextResponse.json({ error: 'Resume text is required.' }, { status: 400 });
-    }
+    const body = await readJsonObject(req);
+    const text = stringField(body, 'text', { required: true, max: 30_000 });
+    requireAiConfigured();
 
     const prompt = `Analyze this resume text and extract the structured data.
 
-    RESUME TEXT:
-    ${text}
-    `;
+RESUME TEXT:
+${text}
+`;
 
     const message = await anthropic.messages.create({
       model: HAIKU_MODEL,
@@ -67,9 +65,7 @@ export async function POST(req) {
     const parsedData = JSON.parse(firstText(message.content));
 
     return NextResponse.json(parsedData);
-
   } catch (error) {
-    console.error('Import error:', error);
-    return NextResponse.json({ error: 'Failed to parse resume' }, { status: 500 });
+    return errorResponse('import', error, 'Failed to parse resume');
   }
 }

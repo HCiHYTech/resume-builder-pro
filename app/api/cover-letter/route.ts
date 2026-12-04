@@ -1,14 +1,17 @@
 import { NextResponse } from 'next/server';
 import { anthropic, HAIKU_MODEL, firstText } from '../../../lib/anthropic';
+import { readJsonObject, stringField, requireAiConfigured, errorResponse } from '../../../lib/api';
 
-export async function POST(req) {
+export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const { jobTitle, company, hiringManager, resumeSummary, experience, skills } = body;
-
-    if (!jobTitle || !company) {
-      return NextResponse.json({ error: 'Job title and company are required.' }, { status: 400 });
-    }
+    const body = await readJsonObject(req);
+    const jobTitle = stringField(body, 'jobTitle', { required: true, max: 200 });
+    const company = stringField(body, 'company', { required: true, max: 200 });
+    const hiringManager = stringField(body, 'hiringManager', { max: 200 });
+    const resumeSummary = stringField(body, 'resumeSummary', { max: 5_000 });
+    const experience = stringField(body, 'experience', { max: 10_000 });
+    const skills = stringField(body, 'skills', { max: 5_000 });
+    requireAiConfigured();
 
     const prompt = `Based on this resume information, generate a professional cover letter for the position of ${jobTitle} at ${company}${hiringManager ? ', addressed to ' + hiringManager : ''}.
 
@@ -38,12 +41,8 @@ Return ONLY the cover letter text, no preamble or explanation.
       messages: [{ role: 'user', content: prompt }],
     });
 
-    const coverLetter = firstText(message.content);
-
-    return NextResponse.json({ content: coverLetter });
-
+    return NextResponse.json({ content: firstText(message.content) });
   } catch (error) {
-    console.error('Cover letter error:', error);
-    return NextResponse.json({ error: 'Failed to generate cover letter' }, { status: 500 });
+    return errorResponse('cover-letter', error, 'Failed to generate cover letter');
   }
 }

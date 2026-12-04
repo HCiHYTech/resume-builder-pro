@@ -13,16 +13,17 @@ import {
 } from '@dnd-kit/core';
 import {
   SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy,
-  useSortable, arrayMove
+  useSortable
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { DEFAULT_SECTION_ORDER, SECTION_META, normalizeSectionOrder } from '../lib/sections';
+import { DEFAULT_SECTION_ORDER, SECTION_META } from '../lib/sections';
+import {
+  type Resume, stripProtocol, toHref, getValidLinks, hydrateResume,
+  reorderSections, applyImport, applyTailoring as applyTailoringToResume, exportFileName,
+} from '../lib/resume-model';
 
-// ── Additional Links helpers ─────────────────────────────────
+const STORAGE_KEY = 'dan-resume-data';
 const LINK_SUGGESTIONS = ['GitHub', 'Portfolio', 'Website', 'Publications'];
-const stripProtocol = (url) => (url || '').replace(/^https?:\/\//i, '');
-const toHref = (url) => (/^https?:\/\//i.test(url) ? url : `https://${url}`);
-const getValidLinks = (links) => (links || []).filter(l => l.label?.trim() && l.url?.trim());
 
 // ── Sortable section row (module scope — stable identity for dnd-kit) ──
 const SortableSectionRow = ({ id, label, subtitle, step, active, done, onClick }) => {
@@ -67,8 +68,8 @@ const SortableSectionRow = ({ id, label, subtitle, step, active, done, onClick }
   );
 };
 
-const ResumeBuilder = () => {
-  const defaultData = {
+// Module scope: built once, never mutated (state starts from a deep clone).
+const DEFAULT_RESUME: Resume = {
     header: {
       name: "Dan Garza",
       title: "Technical Support Strategist",
@@ -165,8 +166,9 @@ const ResumeBuilder = () => {
     ]
   };
 
+const ResumeBuilder = () => {
   // ── State ──────────────────────────────────────────────────
-  const [resumeData, setResumeData] = useState(defaultData);
+  const [resumeData, setResumeData] = useState<Resume>(() => structuredClone(DEFAULT_RESUME));
   const [template] = useState('modern');
   const [saveStatus, setSaveStatus] = useState('saved');
   const [autoSave, setAutoSave] = useState(true);
@@ -202,25 +204,28 @@ const ResumeBuilder = () => {
   // ── Load / auto-save ───────────────────────────────────────
   useEffect(() => {
     try {
-      const local = localStorage.getItem('dan-resume-data');
-      if (local) {
-        const parsed = JSON.parse(local);
-        if (!parsed.customSections) parsed.customSections = [];
-        if (!parsed.additionalLinks) parsed.additionalLinks = [];
-        parsed.sectionOrder = normalizeSectionOrder(parsed.sectionOrder);
-        setResumeData(parsed);
-      }
+      const local = localStorage.getItem(STORAGE_KEY);
+      if (local) setResumeData(hydrateResume(JSON.parse(local), DEFAULT_RESUME));
       if (!localStorage.getItem('has-seen-intro')) setShowIntro(true);
-    } catch { /* use defaults */ }
+    } catch { /* corrupt storage: keep defaults */ }
   }, []);
 
-  const saveData = async (data) => {
-    if (!autoSave) { setSaveStatus('unsaved'); return; }
-    setSaveStatus('saving');
+  const writeStorage = (data: Resume) => {
     try {
-      localStorage.setItem('dan-resume-data', JSON.stringify(data));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
       setSaveStatus('saved');
     } catch { setSaveStatus('error'); }
+  };
+
+  const saveData = (data: Resume) => {
+    if (!autoSave) { setSaveStatus('unsaved'); return; }
+    writeStorage(data);
+  };
+
+  // Re-enabling auto-save immediately persists edits made while it was off.
+  const toggleAutoSave = (on: boolean) => {
+    setAutoSave(on);
+    if (on) writeStorage(resumeData);
   };
 
   const closeIntro = () => {
@@ -229,47 +234,54 @@ const ResumeBuilder = () => {
   };
 
   // ── Field updaters ────────────────────────────────────────
-  const updateField = (section, field, value) => {
-    const d = { ...resumeData };
+  // Every edit goes through commit(): it deep-clones current state, applies the
+  // change to the clone, then stores it. Previously each updater spread only the
+  // top level ({ ...resumeData }) and then push/splice'd nested arrays, which
+  // mutated React state in place.
+  const commit = (change: (d: Resume) => void) => {
+    const d = structuredClone(resumeData);
+    change(d);
+    setResumeData(d); saveData(d);
+  };
+  const replace = (d: Resume) => { setResumeData(d); saveData(d); };
+
+  const updateField = (section, field, value) => commit(d => {
     if (section === 'header') d.header[field] = value;
     else if (section === 'summary') d.summary = value;
-    setResumeData(d); saveData(d);
-  };
+  });
 
-  const addSkill = () => { const d = { ...resumeData }; d.skills.push("New Skill"); setResumeData(d); saveData(d); };
-  const updateSkill = (i, v) => { const d = { ...resumeData }; d.skills[i] = v; setResumeData(d); saveData(d); };
-  const deleteSkill = (i) => { const d = { ...resumeData }; d.skills.splice(i, 1); setResumeData(d); saveData(d); };
+  const addSkill = () => commit(d => { d.skills.push("New Skill"); });
+  const updateSkill = (i, v) => commit(d => { d.skills[i] = v; });
+  const deleteSkill = (i) => commit(d => { d.skills.splice(i, 1); });
 
-  const addExperience = () => {
-    const d = { ...resumeData };
+  const addExperience = () => commit(d => {
     d.experience.push({ id: Date.now(), company: "Company Name", title: "Job Title", location: "", startDate: "Month Year", endDate: "Month Year", bullets: ["Achievement or responsibility"] });
-    setResumeData(d); saveData(d);
-  };
-  const updateExperience = (id, field, value) => { const d = { ...resumeData }; const e = d.experience.find(x => x.id === id); if (e) e[field] = value; setResumeData(d); saveData(d); };
-  const addBullet = (expId) => { const d = { ...resumeData }; const e = d.experience.find(x => x.id === expId); if (e) e.bullets.push("New achievement"); setResumeData(d); saveData(d); };
-  const updateBullet = (expId, idx, value) => { const d = { ...resumeData }; const e = d.experience.find(x => x.id === expId); if (e) e.bullets[idx] = value; setResumeData(d); saveData(d); };
-  const deleteBullet = (expId, idx) => { const d = { ...resumeData }; const e = d.experience.find(x => x.id === expId); if (e) e.bullets.splice(idx, 1); setResumeData(d); saveData(d); };
-  const deleteExperience = (id) => { const d = { ...resumeData }; d.experience = d.experience.filter(e => e.id !== id); setResumeData(d); saveData(d); };
+  });
+  const updateExperience = (id, field, value) => commit(d => { const e = d.experience.find(x => x.id === id); if (e) e[field] = value; });
+  const addBullet = (expId) => commit(d => { d.experience.find(x => x.id === expId)?.bullets.push("New achievement"); });
+  const updateBullet = (expId, idx, value) => commit(d => { const e = d.experience.find(x => x.id === expId); if (e) e.bullets[idx] = value; });
+  const deleteBullet = (expId, idx) => commit(d => { d.experience.find(x => x.id === expId)?.bullets.splice(idx, 1); });
+  const deleteExperience = (id) => commit(d => { d.experience = d.experience.filter(e => e.id !== id); });
 
-  const addEducation = () => { const d = { ...resumeData }; d.education.push({ id: Date.now(), degree: "Degree", institution: "University", startDate: "Start Date", endDate: "End Date" }); setResumeData(d); saveData(d); };
-  const updateEducation = (id, field, value) => { const d = { ...resumeData }; const e = d.education.find(x => x.id === id); if (e) e[field] = value; setResumeData(d); saveData(d); };
-  const deleteEducation = (id) => { const d = { ...resumeData }; d.education = d.education.filter(e => e.id !== id); setResumeData(d); saveData(d); };
+  const addEducation = () => commit(d => { d.education.push({ id: Date.now(), degree: "Degree", institution: "University", startDate: "Start Date", endDate: "End Date" }); });
+  const updateEducation = (id, field, value) => commit(d => { const e = d.education.find(x => x.id === id); if (e) e[field] = value; });
+  const deleteEducation = (id) => commit(d => { d.education = d.education.filter(e => e.id !== id); });
 
-  const addCertification = () => { const d = { ...resumeData }; d.certifications.push("New Certification"); setResumeData(d); saveData(d); };
-  const updateCertification = (i, v) => { const d = { ...resumeData }; d.certifications[i] = v; setResumeData(d); saveData(d); };
-  const deleteCertification = (i) => { const d = { ...resumeData }; d.certifications.splice(i, 1); setResumeData(d); saveData(d); };
+  const addCertification = () => commit(d => { d.certifications.push("New Certification"); });
+  const updateCertification = (i, v) => commit(d => { d.certifications[i] = v; });
+  const deleteCertification = (i) => commit(d => { d.certifications.splice(i, 1); });
 
-  const addCustomSection = () => { const d = { ...resumeData }; d.customSections.push({ id: Date.now(), title: "Custom Section", items: ["Item 1"] }); setResumeData(d); saveData(d); };
-  const updateCustomSection = (id, field, value) => { const d = { ...resumeData }; const s = d.customSections.find(x => x.id === id); if (s) s[field] = value; setResumeData(d); saveData(d); };
-  const deleteCustomSection = (id) => { const d = { ...resumeData }; d.customSections = d.customSections.filter(s => s.id !== id); setResumeData(d); saveData(d); };
-  const addCustomItem = (sid) => { const d = { ...resumeData }; const s = d.customSections.find(x => x.id === sid); if (s) s.items.push("New item"); setResumeData(d); saveData(d); };
-  const updateCustomItem = (sid, idx, v) => { const d = { ...resumeData }; const s = d.customSections.find(x => x.id === sid); if (s) s.items[idx] = v; setResumeData(d); saveData(d); };
-  const deleteCustomItem = (sid, idx) => { const d = { ...resumeData }; const s = d.customSections.find(x => x.id === sid); if (s) s.items.splice(idx, 1); setResumeData(d); saveData(d); };
+  const addCustomSection = () => commit(d => { d.customSections.push({ id: Date.now(), title: "Custom Section", items: ["Item 1"] }); });
+  const updateCustomSection = (id, field, value) => commit(d => { const s = d.customSections.find(x => x.id === id); if (s) s[field] = value; });
+  const deleteCustomSection = (id) => commit(d => { d.customSections = d.customSections.filter(s => s.id !== id); });
+  const addCustomItem = (sid) => commit(d => { d.customSections.find(x => x.id === sid)?.items.push("New item"); });
+  const updateCustomItem = (sid, idx, v) => commit(d => { const s = d.customSections.find(x => x.id === sid); if (s) s.items[idx] = v; });
+  const deleteCustomItem = (sid, idx) => commit(d => { d.customSections.find(x => x.id === sid)?.items.splice(idx, 1); });
 
   // ── Additional Links ───────────────────────────────────────
-  const addLink = () => { const d = { ...resumeData }; d.additionalLinks = [...(d.additionalLinks || []), { id: Date.now(), label: "", url: "" }]; setResumeData(d); saveData(d); };
-  const updateLink = (id, field, value) => { const d = { ...resumeData }; d.additionalLinks = d.additionalLinks.map(l => l.id === id ? { ...l, [field]: value } : l); setResumeData(d); saveData(d); };
-  const deleteLink = (id) => { const d = { ...resumeData }; d.additionalLinks = d.additionalLinks.filter(l => l.id !== id); setResumeData(d); saveData(d); };
+  const addLink = () => commit(d => { d.additionalLinks.push({ id: Date.now(), label: "", url: "" }); });
+  const updateLink = (id, field, value) => commit(d => { d.additionalLinks = d.additionalLinks.map(l => l.id === id ? { ...l, [field]: value } : l); });
+  const deleteLink = (id) => commit(d => { d.additionalLinks = d.additionalLinks.filter(l => l.id !== id); });
 
   // ── Section reordering ─────────────────────────────────────
   const sectionSensors = useSensors(
@@ -277,15 +289,8 @@ const ResumeBuilder = () => {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
   const handleSectionDragEnd = (event) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-    const sortableIds = resumeData.sectionOrder.filter(id => id !== 'identity');
-    const oldIndex = sortableIds.indexOf(active.id);
-    const newIndex = sortableIds.indexOf(over.id);
-    if (oldIndex === -1 || newIndex === -1) return;
-    const reordered = arrayMove(sortableIds, oldIndex, newIndex);
-    const d = { ...resumeData, sectionOrder: normalizeSectionOrder(['identity', ...reordered]) };
-    setResumeData(d); saveData(d);
+    const order = reorderSections(resumeData.sectionOrder, String(event.active.id), event.over ? String(event.over.id) : null);
+    if (order) replace({ ...resumeData, sectionOrder: order });
   };
 
   // ── AI actions ────────────────────────────────────────────
@@ -331,12 +336,7 @@ const ResumeBuilder = () => {
 
   const applyResumeUpdates = () => {
     if (!analyzedData) return;
-    const d = { ...resumeData };
-    if (analyzedData.title) d.header.title = analyzedData.title;
-    if (analyzedData.summary) d.summary = analyzedData.summary;
-    if (analyzedData.skills?.length) d.skills = analyzedData.skills;
-    if (analyzedData.experience?.length) d.experience = analyzedData.experience.map((exp, idx) => ({ id: Date.now() + idx, company: exp.company || "Company", title: exp.title || "Title", location: exp.location || "", startDate: exp.startDate || "", endDate: exp.endDate || "", bullets: exp.bullets || [] }));
-    setResumeData(d); saveData(d);
+    replace(applyImport(resumeData, analyzedData));
     setShowImportResume(false); setImportedResumeText(''); setAnalyzedData(null);
     alert('Resume updated successfully!');
   };
@@ -361,40 +361,30 @@ const ResumeBuilder = () => {
 
   const applyTailoring = () => {
     if (!tailoredData) return;
-    const d = { ...resumeData };
-    if (tailoredData.tailored_content?.summary) d.summary = tailoredData.tailored_content.summary;
-    if (tailoredData.current_analysis?.missing_keywords?.length) {
-      const newSkills = tailoredData.current_analysis.missing_keywords.filter(s => !d.skills.includes(s));
-      d.skills = [...d.skills, ...newSkills];
-    }
-    setResumeData(d); saveData(d);
+    replace(applyTailoringToResume(resumeData, tailoredData));
     setTailoredData({ ...tailoredData, current_analysis: { ...tailoredData.current_analysis, match_score: tailoredData.projected_analysis.match_score, impact_score: tailoredData.projected_analysis.impact_score, missing_keywords: [], executive_summary: "Great job! You've integrated the critical keywords and optimized your summary. Your resume is now highly competitive for this role." }, projected_analysis: { match_score: tailoredData.projected_analysis.match_score, impact_score: tailoredData.projected_analysis.impact_score } });
     alert('Improvements applied! Your Match Score has been updated.');
     setTimeout(() => { const p = document.getElementById('editor-scroll-pane'); if (p) p.scrollTo({ top: 0, behavior: 'smooth' }); }, 100);
   };
 
+  // The component's own <style> block (bottom of render) already carries the
+  // @media print rules, so PDF export is just the print dialog.
   const exportToPDF = () => {
-    try {
-      const s = document.createElement('style');
-      s.id = 'print-styles';
-      s.textContent = `@media print { body * { visibility: hidden; } #preview-wrapper, #preview-wrapper * { visibility: visible; } #preview-wrapper { position: absolute; left: 0; top: 0; zoom: 1 !important; width: auto !important; margin: 0 !important; padding: 0 !important; } #resume-preview { box-shadow: none !important; } }`;
-      document.head.appendChild(s);
-      window.print();
-      setTimeout(() => { const el = document.getElementById('print-styles'); if (el) el.remove(); }, 1000);
-    } catch { alert('Print dialog failed. Please use Ctrl+P.'); }
+    try { window.print(); } catch { alert('Print dialog failed. Please use Ctrl+P.'); }
   };
 
   const exportToWord = () => {
     try {
-      const html = document.getElementById('resume-preview').innerHTML;
+      const html = document.getElementById('resume-preview')?.innerHTML;
       if (!html) return;
       const doc = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><title>Resume</title></head><body>${html}</body></html>`;
       const blob = new Blob(['﻿', doc], { type: 'application/msword' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url; a.download = `${resumeData.header.name.replace(/\s+/g, '_')}_Resume.doc`;
+      a.href = url; a.download = exportFileName(resumeData.header.name);
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    } catch (e) { console.error('Export failed:', e); }
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (e) { console.error('Export failed:', e); alert('Word export failed.'); }
   };
 
   // ── Step helpers ──────────────────────────────────────────
@@ -643,7 +633,7 @@ const ResumeBuilder = () => {
               {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'saved' ? '● Saved' : saveStatus === 'unsaved' ? 'Unsaved' : 'Error'}
             </span>
             <label className="flex items-center gap-1.5 text-xs text-pro-sub cursor-pointer select-none">
-              <input type="checkbox" checked={autoSave} onChange={e => setAutoSave(e.target.checked)} className="rounded accent-pro-gold h-3 w-3" />
+              <input type="checkbox" checked={autoSave} onChange={e => toggleAutoSave(e.target.checked)} className="rounded accent-pro-gold h-3 w-3" />
               Auto-save
             </label>
           </div>
@@ -720,7 +710,7 @@ const ResumeBuilder = () => {
           })}
 
           {/* Reorderable sections */}
-          <DndContext sensors={sectionSensors} collisionDetection={closestCenter} onDragEnd={handleSectionDragEnd}>
+          <DndContext id="section-order" sensors={sectionSensors} collisionDetection={closestCenter} onDragEnd={handleSectionDragEnd}>
             <SortableContext
               items={resumeSteps.filter(tab => tab.sectionId !== 'identity').map(tab => tab.sectionId)}
               strategy={verticalListSortingStrategy}
@@ -1194,7 +1184,8 @@ const ResumeBuilder = () => {
           </div>
           <div className="flex-1 overflow-y-auto overflow-x-hidden bg-[#080c15] p-4">
             <div id="preview-wrapper" style={{ zoom: previewScale as any }}>
-              {template === 'modern' ? <ModernTemplate /> : template === 'ats' ? <ATSTemplate /> : <ClassicTemplate />}
+              {/* Called as functions, not <Components/>: they're re-created each render, so JSX usage remounted the whole preview on every keystroke. */}
+              {template === 'modern' ? ModernTemplate() : template === 'ats' ? ATSTemplate() : ClassicTemplate()}
             </div>
           </div>
         </div>

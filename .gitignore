@@ -71,3 +71,7 @@ coverage/
 .vercel
 
 /app/generated/prisma
+
+# Personal source documents (résumés, letters). Never commit: this repo is public.
+/Resume Builder.BAD/
+*.tsbuildinfo
