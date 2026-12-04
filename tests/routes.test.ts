@@ -74,7 +74,7 @@ describe.each(aiRoutes)('/api/$name', ({ handler, valid, ok, expect: expected })
   });
 
   it('500 with a generic message when Claude fails; logs no request content', async () => {
-    create.mockRejectedValue(Object.assign(new Error('upstream boom'), { status: 529 }));
+    create.mockRejectedValue(Object.assign(new Error('upstream boom'), { status: 500 }));
     const res = await handler(post(valid));
     expect(res.status).toBe(500);
     const body = await res.json();
@@ -141,5 +141,36 @@ describe('/api/save', () => {
     const res = await save(post({ title: 't', content: {} }));
     expect(res.status).toBe(500);
     expect((await res.json()).error).toBe('Failed to save to database');
+  });
+});
+
+// Regression for the v1.1.2 outage: an unscoped key and an empty credit balance
+// both surfaced as the same generic error, indistinguishable from a code bug.
+describe('provider failures are diagnosable (v1.1.2 regression)', () => {
+  const cases = [
+    { name: 'unscoped key', err: { status: 400, message: '400 {"type":"error","error":{"type":"invalid_request_error","message":"This API key is not scoped to a workspace"}}' }, status: 503, code: 'ai_auth' },
+    { name: 'empty credit balance', err: { status: 400, message: 'Your credit balance is too low to access the Anthropic API.' }, status: 503, code: 'ai_billing' },
+    { name: 'revoked key', err: { status: 401, message: 'invalid x-api-key' }, status: 503, code: 'ai_auth' },
+    { name: 'rate limited', err: { status: 429, message: 'rate_limit_error' }, status: 429, code: 'ai_rate_limited' },
+    { name: 'overloaded', err: { status: 529, message: 'Overloaded' }, status: 503, code: 'ai_overloaded' },
+  ];
+
+  describe.each(aiRoutes)('/api/$name', ({ handler, valid }) => {
+    it.each(cases)('$name → $status $code, with an operator hint in the log', async ({ err, status, code }) => {
+      create.mockRejectedValue(Object.assign(new Error(err.message), { status: err.status }));
+      const res = await handler(post(valid));
+      expect(res.status).toBe(status);
+      const body = await res.json();
+      expect(body.code).toBe(code);
+      expect(body.error).not.toMatch(/api key|credit|workspace/i); // no ops detail to the public
+      expect(errorSpy.mock.calls.flat().join(' ')).toContain(code);
+    });
+  });
+
+  it('unknown failures stay a generic 500 with code "internal"', async () => {
+    create.mockRejectedValue(new Error('socket hang up'));
+    const res = await enhance(post({ text: 'x' }));
+    expect(res.status).toBe(500);
+    expect((await res.json()).code).toBe('internal');
   });
 });

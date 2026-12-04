@@ -303,7 +303,7 @@ const ResumeBuilder = () => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       if (data.output) updateBullet(expId, bulletIdx, data.output);
-    } catch { alert('Failed to enhance bullet point'); }
+    } catch (e) { alert(`Failed to enhance bullet point${e?.message ? ': ' + e.message : ''}`); }
     finally { setEnhancingBullet(null); }
   };
 
@@ -318,7 +318,7 @@ const ResumeBuilder = () => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setCoverLetterData(prev => ({ ...prev, content: data.content }));
-    } catch { alert('Failed to generate cover letter'); }
+    } catch (e) { alert(`Failed to generate cover letter${e?.message ? ': ' + e.message : ''}`); }
     finally { setIsGeneratingCoverLetter(false); }
   };
 
@@ -330,7 +330,7 @@ const ResumeBuilder = () => {
       const parsed = await res.json();
       if (!res.ok) throw new Error(parsed.error);
       setAnalyzedData(parsed);
-    } catch { alert('Failed to analyze resume.'); }
+    } catch (e) { alert(`Failed to analyze resume${e?.message ? ': ' + e.message : '.'}`); }
     finally { setAnalyzingResume(false); }
   };
 

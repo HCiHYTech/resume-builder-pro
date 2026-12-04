@@ -54,6 +54,18 @@ Run the same gate locally: `npm run ci`.
 - **In place:** Vercel runtime logs. Every API failure logs one line: `[route] ErrorName (status N): message`.
 - **Gap:** no error tracking or alerting (Sentry, as in `reconcile--ai`), and no uptime check on `resume.aifrienddan.com`.
 
+## Runbook: "AI features are temporarily unavailable"
+
+Every AI failure response carries a `code`. The Vercel runtime log line for the same request starts with `[route] <code> — <fix hint>`.
+
+| `code` | Cause | Fix |
+|---|---|---|
+| `ai_billing` | Anthropic credit balance too low (the v1.1.2 outage) | Anthropic console → the resume-builder-pro workspace → add credits |
+| `ai_auth` | Key revoked or invalid, or **created without a workspace selected** (also v1.1.2) | Regenerate the key **with the workspace selected** → update `ANTHROPIC_API_KEY` in Vercel (Production + Preview) and `.env.local` → redeploy |
+| `ai_rate_limited` / `ai_overloaded` | Anthropic is busy | Usually transient. If it persists, check status.anthropic.com |
+| `internal` | Anything else | Read the log line: error name, status, message |
+| HTTP 503 with no `code` | `ANTHROPIC_API_KEY` is not set at all | Set it in Vercel and redeploy |
+
 ## Recovery
 
 - Résumé data lives in each user's browser `localStorage` (`dan-resume-data`). The server holds no copy, so a server outage loses no user data. A user who clears their browser loses theirs. Word/PDF export is the user's backup.

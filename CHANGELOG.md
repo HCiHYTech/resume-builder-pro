@@ -73,6 +73,15 @@ Mutation check: reintroducing the import-education and auto-save bugs made 3 tes
 - AI Tailor score honesty.
 
 Linear ticket pending: connector unavailable. See `AArtifacts/LINEAR_FALLBACK_SP-RB-02_2026-12-04.md`.
+
+**Addendum (same day): merged `origin/main` (v1.1.2 changelog, PR #2) into the branch and acted on its follow-up.**
+- v1.1.2 recorded an AI outage: an unscoped key, then an empty credit balance. Both looked like a code bug because every route returned the same generic error. The first cut of this pack's error handling would have kept that blind spot.
+- Now `lib/api.ts#classifyProviderError` maps provider failures to a stable `code` with a safe public message: `ai_billing` / `ai_auth` → 503, `ai_rate_limited` → 429, `ai_overloaded` → 503, anything else → `internal` (500). Each one also writes an operator fix-hint to the server log. Public messages carry no key, billing or workspace details.
+- The client alerts for Enhance, Cover Letter and Import now show the server's message instead of a fixed string.
+- `OPERATIONS.md` gained a runbook table keyed by `code`.
+- 21 new regression tests: each of the 5 provider failures × 4 AI routes, plus the generic case. Suite total: 82.
+- Resolved the `CHANGELOG.md` merge conflict by keeping both entries, newest first.
+
 ## [v1.1.2] — 2026-09-18
 
 **Task:** Fix "Analyze Resume" (and Tailor/Cover Letter/Enhance) failing with a generic "Failed to analyze resume" / "Failed to fetch" error — env config only, no code changes.
